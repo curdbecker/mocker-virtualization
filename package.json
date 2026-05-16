@@ -1,0 +1,10 @@
+{
+  "name": "vzinject-agent",
+  "version": "1.0.0",
+  "private": true,
+  "devDependencies": {
+    "@types/frida-gum": "^19.1.0",
+    "frida-compile": "^19.0.5",
+    "frida-objc-bridge": "^8.0.6"
+  }
+}

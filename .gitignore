@@ -1,0 +1,5 @@
+com.docker.virtualization
+node_modules
+trace.bundle.js
+trace_js.h
+*.swp

@@ -6,7 +6,7 @@
  *
  * Build needs the frida-core devkit (libfrida-core.a + frida-core.h):
  *   https://github.com/frida/frida/releases  ->
- *     frida-core-devkit-<ver>-macos-arm64e.tar.xz
+ *     frida-core-devkit-<ver>-macos-arm64.tar.xz
  *
  * See accompanying Makefile.
  */
@@ -37,19 +37,29 @@ static void on_message(FridaScript *script, const gchar *message,
 		const gchar *type =
 			json_object_get_string_member(root, "type");
 
-		if (g_strcmp0(type, "log") == 0) {
+		if (g_strcmp0(type, "send") == 0) {
+			/* send(payload) -> { type:"send", payload:<any> }.
+			 * Our script sends { t:"log", line:"..." }. */
 			JsonNode *p =
 				json_object_get_member(root, "payload");
-			/* our script sends {kind:"log", line:"..."} */
 			if (p && JSON_NODE_HOLDS_OBJECT(p)) {
 				JsonObject *po = json_node_get_object(p);
+				if (json_object_has_member(po, "line"))
+					printf("[script] %s\n",
+					    json_object_get_string_member(po,
+					                                  "line"));
+				else
+					printf("[script] %s\n", message);
+			} else if (p && JSON_NODE_HOLDS_VALUE(p)) {
 				printf("[script] %s\n",
-				   json_object_get_string_member(po, "line"));
+				    json_node_get_string(p));
 			} else {
-				printf("[log] %s\n",
-				   json_object_get_string_member(root,
-				                                 "payload"));
+				printf("[script] %s\n", message);
 			}
+		} else if (g_strcmp0(type, "log") == 0) {
+			/* console.* -> payload is always a string */
+			printf("[log] %s\n",
+			   json_object_get_string_member(root, "payload"));
 		} else if (g_strcmp0(type, "error") == 0) {
 			fprintf(stderr, "[error] %s\n",
 			        json_object_get_string_member(root,
@@ -60,6 +70,7 @@ static void on_message(FridaScript *script, const gchar *message,
 	} else {
 		printf("[raw] %s\n", message);
 	}
+	fflush(stdout);
 	g_object_unref(parser);
 }
 
@@ -93,6 +104,89 @@ static char *resolve_self(void)
 		return NULL;
 	}
 	return resolved;
+}
+
+/*
+ * Attach to `pid`, load the embedded script, and recursively enable
+ * child gating so descendants are caught too. Returns the session
+ * (kept alive for the lifetime of the process) or NULL on failure.
+ */
+static FridaSession *instrument(FridaDevice *dev, guint pid)
+{
+	GError *error = NULL;
+
+	FridaSession *session =
+		frida_device_attach_sync(dev, pid, NULL, NULL, &error);
+	if (error) {
+		fprintf(stderr, "attach(%u): %s\n", pid, error->message);
+		g_error_free(error);
+		return NULL;
+	}
+
+	gchar *src = g_strndup((const gchar *)trace_js, trace_js_len);
+	FridaScriptOptions *sopts = frida_script_options_new();
+	frida_script_options_set_name(sopts, "embedded");
+	frida_script_options_set_runtime(sopts, FRIDA_SCRIPT_RUNTIME_QJS);
+
+	FridaScript *script =
+		frida_session_create_script_sync(session, src, sopts,
+		                                 NULL, &error);
+	g_free(src);
+	g_object_unref(sopts);
+	if (error) {
+		fprintf(stderr, "create_script(%u): %s\n", pid,
+		        error->message);
+		g_error_free(error);
+		g_object_unref(session);
+		return NULL;
+	}
+
+	g_signal_connect(script, "message", G_CALLBACK(on_message), NULL);
+
+	frida_script_load_sync(script, NULL, &error);
+	if (error) {
+		fprintf(stderr, "load(%u): %s\n", pid, error->message);
+		g_error_free(error);
+		g_object_unref(script);
+		g_object_unref(session);
+		return NULL;
+	}
+
+	/* Catch this process's own children/re-execs as well. */
+	frida_session_enable_child_gating_sync(session, NULL, &error);
+	if (error) {
+		fprintf(stderr, "child_gating(%u): %s\n", pid,
+		        error->message);
+		g_error_free(error);
+		error = NULL;
+	}
+
+	fprintf(stderr, "[+] instrumented pid=%u\n", pid);
+	return session; /* intentionally retained */
+}
+
+/*
+ * A gated child (fork+exec, posix_spawn, or plain execve) is delivered
+ * here held suspended. Instrument it, then resume it.
+ */
+static void on_child_added(FridaDevice *device, FridaChild *child,
+                           gpointer user_data)
+{
+	(void)user_data;
+	guint pid = frida_child_get_pid(child);
+	const gchar *path = frida_child_get_path(child);
+	fprintf(stderr, "[+] child pid=%u path=%s (suspended)\n",
+	        pid, path ? path : "?");
+
+	instrument(device, pid);
+
+	GError *error = NULL;
+	frida_device_resume_sync(device, pid, NULL, &error);
+	if (error) {
+		fprintf(stderr, "resume(child %u): %s\n", pid,
+		        error->message);
+		g_error_free(error);
+	}
 }
 
 int main(int argc, char **argv)
@@ -147,26 +241,11 @@ int main(int argc, char **argv)
 		return 1;
 	}
 
-	/*
-	 * Forward the original invocation verbatim, only swapping the
-	 * image: spawn argv = [ target, argv[1], argv[2], ... ]. The
-	 * child sees argc unchanged and the same parameters the original
-	 * would have received, so this stays a transparent drop-in.
-	 */
-	const gchar **spawn_argv = g_new(const gchar *, argc);
-	spawn_argv[0] = target;
-	for (int i = 1; i < argc; i++)
-		spawn_argv[i] = argv[i];
-
 	FridaSpawnOptions *opts = frida_spawn_options_new();
-	frida_spawn_options_set_argv(opts,
-	                             (const gchar * const *)spawn_argv,
-	                             argc);
-  //frida_spawn_options_set_stdio(opts, FRIDA_STDIO_INHERIT);
+	frida_spawn_options_set_argv(opts, argv, argc);
 
 	guint pid = frida_device_spawn_sync(local, target, opts,
 	                                     NULL, &error);
-	g_free(spawn_argv);
 	g_object_unref(opts);
 	if (error) {
 		fprintf(stderr, "spawn: %s\n", error->message);
@@ -174,34 +253,14 @@ int main(int argc, char **argv)
 	}
 	fprintf(stderr, "[+] spawned pid=%u (suspended)\n", pid);
 
-	FridaSession *session =
-		frida_device_attach_sync(local, pid, NULL, NULL, &error);
-	if (error) {
-		fprintf(stderr, "attach: %s\n", error->message);
-		return 1;
-	}
+	/* Wire child gating BEFORE resuming, so the first thing the
+	 * parent does (fork/spawn/exec of the real worker) is caught. */
+	g_signal_connect(local, "child-added",
+	                 G_CALLBACK(on_child_added), NULL);
 
-	gchar *src = g_strndup((const gchar *)trace_js, trace_js_len);
-
-	FridaScriptOptions *sopts = frida_script_options_new();
-	frida_script_options_set_name(sopts, "embedded");
-	frida_script_options_set_runtime(sopts, FRIDA_SCRIPT_RUNTIME_QJS);
-
-	FridaScript *script =
-		frida_session_create_script_sync(session, src, sopts,
-		                                 NULL, &error);
-	g_free(src);
-	g_object_unref(sopts);
-	if (error) {
-		fprintf(stderr, "create_script: %s\n", error->message);
-		return 1;
-	}
-
-	g_signal_connect(script, "message", G_CALLBACK(on_message), NULL);
-
-	frida_script_load_sync(script, NULL, &error);
-	if (error) {
-		fprintf(stderr, "load: %s\n", error->message);
+	FridaSession *session = instrument(local, pid);
+	if (!session) {
+		fprintf(stderr, "failed to instrument parent\n");
 		return 1;
 	}
 	fprintf(stderr, "[+] script loaded; resuming\n");
@@ -219,8 +278,6 @@ int main(int argc, char **argv)
 	g_main_loop_run(loop);
 
 	fprintf(stderr, "[+] tearing down\n");
-	frida_script_unload_sync(script, NULL, NULL);
-	g_object_unref(script);
 	frida_session_detach_sync(session, NULL, NULL);
 	g_object_unref(session);
 	g_object_unref(local);
