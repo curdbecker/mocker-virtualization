@@ -1,0 +1,8 @@
+.DS_Store
+private/
+venv/
+vmnet-helper/
+vpnkit/
+frida/
+dnsproxy/
+mocker-virtualization/com.docker.virtualization

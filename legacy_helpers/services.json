@@ -1,0 +1,75 @@
+{
+  "backend": {
+    "guest": "/run/host-services/backend.sock"
+  },
+  "build": {
+    "guest": "/run/host-services/docker-desktop-build.sock",
+    "host": "/Users/becker/Library/Containers/com.docker.docker/Data/docker-desktop-build.sock"
+  },
+  "dns.internal.grpc": {
+    "guest": "/run/host-services/dns.internal.grpc.sock"
+  },
+  "dns.system.grpc": {
+    "guest": "/run/host-services/dns.system.grpc.sock"
+  },
+  "docker-proxy": {
+    "guest": "/run/host-services/docker.proxy.sock",
+    "host": "/Users/becker/.docker/run/docker.sock"
+  },
+  "filesystem": {
+    "guest": "/run/host-services/filesystem.sock"
+  },
+  "gvisor": {
+    "guest": "/run/host-services/gvisor-ethernet-vpnkit-protocol.sock",
+    "host": "/Users/becker/Library/Containers/com.docker.docker/Data/ethernet-vpnkit.sock"
+  },
+  "http-proxy": {
+    "guest": "/run/host-services/http-proxy.sock"
+  },
+  "http-proxy-restricted": {
+    "guest": "/run/host-services/http-proxy-restricted.sock"
+  },
+  "hubproxy": {
+    "guest": "/run/host-services/hubproxy.sock"
+  },
+  "memlogd": {},
+  "network-proxy": {
+    "guest": "/run/host-services/network-proxy.sock"
+  },
+  "osxfs-data": {
+    "guest": "/run/host-services/osxfs-data.sock",
+    "host": "/Users/becker/Library/Containers/com.docker.docker/Data/osxfs-data.sock"
+  },
+  "otel-system-telemetry": {
+    "guest": "/run/host-services/system-telemetry.otlp.grpc.sock",
+    "host": "unix:///Users/becker/Library/Containers/com.docker.docker/Data/system-telemetry.otlp.grpc.sock",
+    "failFastOnDial": true
+  },
+  "otel-user-analytics": {
+    "guest": "/run/host-services/user-analytics.otlp.grpc.sock",
+    "host": "unix:///Users/becker/.docker/run/user-analytics.otlp.grpc.sock",
+    "failFastOnDial": true
+  },
+  "provider-resolver": {
+    "guest": "/run/host-services/provider-resolver.sock"
+  },
+  "secrets-engine": {
+    "guest": "/run/host-services/secrets-engine.sock"
+  },
+  "ssh-auth": {
+    "guest": "/run/host-services/ssh-auth.sock",
+    "host": "/var/run/com.apple.launchd.RoLyyEaXtJ/Listeners"
+  },
+  "vpnkit": {
+    "guest": "/run/host-services/vpnkit.sock",
+    "host": "/Users/becker/Library/Containers/com.docker.docker/Data/vpnkit.eth.sock",
+    "noopCloseWrite": true
+  },
+  "vpnkit-data": {
+    "guest": "/run/host-services/vpnkit-data.sock"
+  },
+  "webgpu": {
+    "guest": "/run/host-services/webgpu.sock",
+    "host": "/Users/becker/Library/Containers/com.docker.docker/Data/webgpu.sock"
+  }
+}
