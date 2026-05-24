@@ -1,4 +1,5 @@
 .DS_Store
+*.swp
 private/
 venv/
 vmnet-helper/
@@ -9,4 +10,5 @@ dnsproxy/
 vzinject/node_modules
 vzinject/trace.bundle.js
 vzinject/trace_js.h
-vzinject/*.swp
+vzinject/frida-core.h
+vzinject/libfrida-core.a
