@@ -10,7 +10,12 @@ function log(...args: any[]) {
 
 // Replace (or append) `key=value` in the VM's kernel command line.
 // Pass value=null to delete the key. Returns true if applied.
-function setKernelArg(config, key, value) {
+function setKernelArg(
+  config: any,
+  key: string,
+  value: string,
+  append: boolean = false,
+) {
   const bl = config.bootLoader(); // VZ*BootLoader or nil
   if (bl === null) {
     log("[vz] no bootLoader set");
@@ -26,22 +31,27 @@ function setKernelArg(config, key, value) {
 
   const cur = bl.commandLine();
   const cmd = cur ? cur.toString() : "";
-  const re = new RegExp(`(^|\\s)${key}=\\S+`);
+  log(`[vz] old cmdline: "${cmd}"`);
 
   let next;
-  if (re.test(cmd)) {
-    next =
-      value === null
-        ? cmd.replace(re, "").replace(/\s+/g, " ").trim()
-        : cmd.replace(re, `$1${key}=${value}`);
-  } else if (value === null) {
-    return false; // nothing to remove
+  if (append) {
+    next = `${cur} ${key}=${value}`;
   } else {
-    next = cmd.length ? `${cmd} ${key}=${value}` : `${key}=${value}`;
+    const re = new RegExp(`(^|\\s)${key}=\\S+`);
+    if (re.test(cmd)) {
+      next =
+        value === null
+          ? cmd.replace(re, "").replace(/\s+/g, " ").trim()
+          : cmd.replace(re, `$1${key}=${value}`);
+    } else if (value === null) {
+      return false; // nothing to remove
+    } else {
+      next = cmd.length ? `${cmd} ${key}=${value}` : `${key}=${value}`;
+    }
   }
 
   bl.setCommandLine_(next);
-  log(`[vz] cmdline: "${cmd}" -> "${next}"`);
+  log(`[vz] new cmdline: "${next}"`);
   return true;
 }
 
@@ -59,20 +69,20 @@ const ptsname = new NativeFunction(
 const O_RDWR = 2,
   O_NOCTTY = 0x20000;
 
-function makePtyHandle() {
+function makePtyHandle(dev: string) {
   const m = posix_openpt(O_RDWR | O_NOCTTY);
   if (m < 0) throw new Error("posix_openpt failed");
   grantpt(m);
   unlockpt(m);
-  log("[vz] new console PTY slave:", ptsname(m).readCString());
+  log(`[vz] new console PTY slave ${dev}:`, ptsname(m).readCString());
   return ObjC.classes.NSFileHandle.alloc().initWithFileDescriptor_closeOnDealloc_(
     m,
     0,
   );
 }
 
-function addSerialConsole(config: any) {
-  const fh = makePtyHandle();
+function addSerialConsole(config: any, dev: string) {
+  const fh = makePtyHandle(dev);
   const att =
     ObjC.classes.VZFileHandleSerialPortAttachment.alloc().initWithFileHandleForReading_fileHandleForWriting_(
       fh,
@@ -82,7 +92,7 @@ function addSerialConsole(config: any) {
     ObjC.classes.VZVirtioConsoleDeviceSerialPortConfiguration.alloc().init();
   port.setAttachment_(att);
 
-  const arr = ObjC.classes.NSMutableArray.arrayWithArray_(null);
+  const arr = ObjC.classes.NSMutableArray.arrayWithArray_(config.serialPorts());
   arr.addObject_(port);
   config.setSerialPorts_(arr);
   log("[vz] serialPorts now:", config.serialPorts().count());
@@ -93,8 +103,15 @@ Interceptor.attach(VM["- initWithConfiguration:queue:"].implementation, {
   onEnter(args) {
     // args[2] = VZVirtualMachineConfiguration
     try {
-      addSerialConsole(new ObjC.Object(args[2]));
-      setKernelArg(config, "init", "/bin/sh");
+      const config = new ObjC.Object(args[2]);
+      // clear all existing serial port configurations
+      config.setSerialPorts_(
+       ObjC.classes.NSMutableArray.arrayWithArray_(null)
+      );
+      addSerialConsole(config, "hvc0");
+      addSerialConsole(config, "hvc1");
+      //setKernelArg(config, "init", "/init_strace");
+      setKernelArg(config, "console", "hvc1", true);
     } catch (e) {
       log("[vz] mutate failed:", e);
     }
