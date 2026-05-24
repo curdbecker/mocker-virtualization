@@ -5,4 +5,8 @@ vmnet-helper/
 vpnkit/
 frida/
 dnsproxy/
-mocker-virtualization/com.docker.virtualization
+*/com.docker.virtualization
+vzinject/node_modules
+vzinject/trace.bundle.js
+vzinject/trace_js.h
+vzinject/*.swp
